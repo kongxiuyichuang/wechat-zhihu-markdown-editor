@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>微信公众号 &amp; 知乎推文编辑器</title>
+<link rel="stylesheet" href="styles.css" />
+<link rel="stylesheet" href="themes.css" />
+<link rel="stylesheet" href="vendor/hljs/github.min.css" id="hljsTheme" />
+<script>
+  window.MathJax = {
+    tex: {
+      inlineMath: [['$', '$'], ['\\(', '\\)']],
+      displayMath: [['$$', '$$'], ['\\[', '\\]']],
+      processEscapes: true,
+      tags: 'ams',
+      macros: {
+        bm: ['\\boldsymbol{#1}', 1]
+      }
+    },
+    svg: { fontCache: 'local', displayAlign: 'center', scale: 1 },
+    options: { enableMenu: false, skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
+    startup: {
+      typeset: false,
+      ready: function () {
+        try {
+          var Configuration = MathJax._.input.tex.Configuration.Configuration;
+          var CommandMap = MathJax._.input.tex.SymbolMap.CommandMap;
+          var NodeUtil = MathJax._.input.tex.NodeUtil.default;
+          var NodeFactory = MathJax._.input.tex.NodeFactory.NodeFactory;
+          var BOLDVARIANT = {
+            normal: 'bold',
+            italic: 'bold-italic',
+            fraktur: 'bold-fraktur',
+            script: 'bold-script',
+            'sans-serif': 'bold-sans-serif',
+            'sans-serif-italic': 'sans-serif-bold-italic',
+            '-tex-calligraphic': '-tex-bold-calligraphic',
+            '-tex-oldstyle': '-tex-bold-oldstyle',
+            '-tex-mathit': 'bold-italic'
+          };
+          new CommandMap('boldsymbol', { boldsymbol: ['Boldsymbol'] }, {
+            Boldsymbol: function (parser, name) {
+              var prev = parser.stack.env.boldsymbol;
+              parser.stack.env.boldsymbol = true;
+              var mml = parser.ParseArg(name);
+              parser.stack.env.boldsymbol = prev;
+              parser.Push(mml);
+            }
+          });
+          Configuration.create('boldsymbol', {
+            handler: { macro: ['boldsymbol'] },
+            nodes: {
+              token: function (factory, kind, def, text) {
+                var token = NodeFactory.createToken(factory, kind, def, text);
+                if (kind !== 'mspace' && factory.configuration.parser.stack.env.boldsymbol) {
+                  NodeUtil.setProperty(token, 'boldsymbol', true);
+                  factory.configuration.addNode('boldsymbol', token);
+                }
+                return token;
+              }
+            },
+            postprocessors: [[function (arg) {
+              var list = arg.data.getList('boldsymbol');
+              for (var i = 0; i < list.length; i++) {
+                var node = list[i];
+                if (NodeUtil.getProperty(node, 'boldsymbol')) {
+                  NodeUtil.removeProperties(node, 'boldsymbol');
+                  var variant = NodeUtil.getAttribute(node, 'mathvariant');
+                  if (variant === null) {
+                    NodeUtil.setAttribute(node, 'mathvariant', 'bold');
+                  } else {
+                    NodeUtil.setAttribute(node, 'mathvariant', BOLDVARIANT[variant] || variant);
+                  }
+                }
+              }
+            }, -6]]
+          });
+        } catch (e) {
+          console.warn('MathJax boldsymbol setup error:', e);
+        }
+        MathJax.startup.defaultReady();
+      }
+    }
+  };
+</script>
+<script src="vendor/mathjax/tex-svg.js" id="MathJax-script" async></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">M</span>
+    <span class="brand-text">微信公众号 &amp; 知乎推文编辑器</span>
+    <span class="badge" id="serverBadge">图床检测中…</span>
+  </div>
+  <div class="top-center">
+    <div class="view-tabs" id="viewTabs">
+      <button class="tab active" data-view="split">双栏</button>
+      <button class="tab" data-view="editor">仅编辑</button>
+      <button class="tab" data-view="preview">仅预览</button>
+    </div>
+  </div>
+  <div class="top-actions">
+    <button class="btn" id="btnImport" title="导入本地 .md 文件">导入 MD</button>
+    <button class="btn" id="btnExportMd" title="导出 Markdown">导出 MD</button>
+    <button class="btn" id="btnExportHtml" title="导出带内联样式的 HTML">导出 HTML</button>
+    <button class="btn" id="btnWechatCfg" title="配置公众号 AppID / AppSecret（可选）">公众号配置</button>
+    <button class="btn btn-primary" id="btnCopy" title="复制渲染结果，粘贴到公众号后台编辑器">
+      复制到公众号
+    </button>
+    <button class="btn" id="btnZhihuCfg" title="配置知乎登录凭据（知乎图床、草稿箱推送都要用到）">配置知乎账号</button>
+    <div class="split-group" id="zhihuGroup">
+      <button class="btn btn-zhihu" id="btnZhihu" title="按知乎格式复制正文并打开知乎编辑器">发布到知乎</button>
+      <button class="btn btn-zhihu split-caret" id="btnZhihuMore"
+              title="更多知乎选项" aria-haspopup="true" aria-expanded="false">▾</button>
+      <div class="split-menu" id="zhihuMenu" role="menu">
+        <button data-act="publish" role="menuitem">
+          <b>复制并打开编辑器</b><span>一键：知乎原生格式进剪贴板 + 打开写作页</span>
+        </button>
+        <button data-act="draft" role="menuitem">
+          <b>直接推送到知乎草稿箱</b><span>调用知乎草稿 API 写入标题与正文（需配置 Cookie）</span>
+        </button>
+        <button data-act="copy" role="menuitem">
+          <b>仅复制正文</b><span>之后自行到知乎粘贴</span>
+        </button>
+        <button data-act="title" role="menuitem">
+          <b>复制标题</b><span>取首个一级标题</span>
+        </button>
+        <button data-act="html" role="menuitem">
+          <b>导出知乎 HTML</b><span>知乎原生 Draft HTML 结构，可存档或排查</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="workspace" id="workspace">
+  <!-- 编辑区 -->
+  <section class="pane pane-editor" id="paneEditor">
+    <div class="pane-head">
+      <div class="toolbar" id="toolbar">
+        <button class="tool" data-cmd="h1" title="一级标题">H1</button>
+        <button class="tool" data-cmd="h2" title="二级标题">H2</button>
+        <button class="tool" data-cmd="h3" title="三级标题">H3</button>
+        <span class="tool-sep"></span>
+        <button class="tool" data-cmd="bold" title="加粗 Ctrl+B"><b>B</b></button>
+        <button class="tool" data-cmd="italic" title="斜体 Ctrl+I"><i>I</i></button>
+        <button class="tool" data-cmd="strike" title="删除线"><s>S</s></button>
+        <button class="tool" data-cmd="code" title="行内代码">&lt;/&gt;</button>
+        <button class="tool" data-cmd="link" title="链接 Ctrl+K">链接</button>
+        <span class="tool-sep"></span>
+        <button class="tool" data-cmd="quote" title="引用">引用</button>
+        <button class="tool" data-cmd="ul" title="无序列表">• 列表</button>
+        <button class="tool" data-cmd="ol" title="有序列表">1. 列表</button>
+        <button class="tool" data-cmd="table" title="插入表格">表格</button>
+        <button class="tool" data-cmd="hr" title="分割线">分割线</button>
+        <span class="tool-sep"></span>
+        <button class="tool tool-math" data-cmd="math-inline" title="行内公式 $...$">Σ 行内</button>
+        <button class="tool tool-math" data-cmd="math-block" title="公式块 $$...$$">Σ 块级</button>
+        <button class="tool tool-math" data-cmd="math-align" title="多行对齐公式">Σ 多行</button>
+        <button class="tool tool-math is-primary" data-cmd="math-editor" title="打开公式编辑器（点选符号，适合 LaTeX 初学者）">∑ 公式编辑器</button>
+        <span class="tool-sep"></span>
+        <button class="tool" data-cmd="image" title="上传本地图片">图片</button>
+      </div>
+      <div class="pane-meta">
+        <span id="wordCount">0 字</span>
+        <span class="dot">·</span>
+        <span id="saveState">已保存</span>
+      </div>
+    </div>
+    <div class="editor-wrap">
+      <textarea id="editor" spellcheck="false" placeholder="在此输入 Markdown…"></textarea>
+    </div>
+  </section>
+
+  <div class="splitter" id="splitter" title="拖动调整宽度"></div>
+
+  <!-- 预览区 -->
+  <section class="pane pane-preview" id="panePreview">
+    <div class="pane-head">
+      <div class="pane-title">预览</div>
+      <div class="preview-tools">
+        <button class="chip" data-width="375" title="手机宽度预览">手机</button>
+        <button class="chip active" data-width="677" title="公众号正文宽度">标准</button>
+        <button class="chip" data-width="100%" title="自适应">自适应</button>
+      </div>
+    </div>
+    <div class="preview-scroll" id="previewScroll">
+      <div class="preview-stage">
+        <article class="preview-content" id="preview" data-theme="default"></article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 右侧面板 -->
+  <aside class="side-panel" id="sidePanel">
+    <div class="side-tabs">
+      <button class="side-tab active" data-tab="style">样式</button>
+      <button class="side-tab" data-tab="images">图床</button>
+      <button class="side-tab" data-tab="zhihu">知乎</button>
+      <button class="side-tab" data-tab="help">帮助</button>
+    </div>
+
+    <div class="side-body">
+      <!-- 样式面板 -->
+      <div class="side-page active" data-page="style">
+        <div class="field">
+          <label>主题风格</label>
+          <div class="theme-grid" id="themeGrid"></div>
+        </div>
+        <div class="field">
+          <label>正文字号 <span class="val" id="fontSizeVal">16px</span></label>
+          <input type="range" id="fontSize" min="13" max="20" step="1" value="16" />
+        </div>
+        <div class="field">
+          <label>行高 <span class="val" id="lineHeightVal">1.75</span></label>
+          <input type="range" id="lineHeight" min="1.4" max="2.4" step="0.05" value="1.75" />
+        </div>
+        <div class="field">
+          <label>强调色</label>
+          <div class="color-row" id="colorRow"></div>
+        </div>
+        <div class="field">
+          <label>代码高亮</label>
+          <select id="codeTheme">
+            <option value="github">GitHub 浅色</option>
+            <option value="atom-one-dark">One Dark 深色</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>公式与图片</label>
+          <label class="switch"><input type="checkbox" id="optMathImage" checked /><span>复制时公式转为图片</span></label>
+          <label class="switch"><input type="checkbox" id="optImgUpload" checked /><span>复制时图片转为图床直链</span></label>
+          <label class="switch"><input type="checkbox" id="optWechatDirect" /><span>使用公众号素材库直链</span></label>
+          <label class="switch"><input type="checkbox" id="optTableImage" checked /><span>宽表格复制时转图片</span></label>
+          <label class="switch"><input type="checkbox" id="optBreaks" checked /><span>单个换行转为 &lt;br&gt;</span></label>
+        </div>
+      </div>
+
+      <!-- 图床面板 -->
+      <div class="side-page" data-page="images">
+        <div class="upload-zone" id="uploadZone">
+          <div class="upload-icon">＋</div>
+          <div class="upload-text">点击或拖拽图片到此处上传</div>
+          <div class="upload-sub">支持 PNG / JPG / GIF / WebP / SVG</div>
+          <input type="file" id="fileInput" accept="image/*" multiple hidden />
+        </div>
+        <div class="imgbed-head">
+          <span id="imgCount">0 张</span>
+          <span class="imgbed-path" id="imgbedPath"></span>
+          <button class="mini" id="btnRefreshImgs">刷新</button>
+        </div>
+        <div class="img-grid" id="imgGrid"></div>
+        <div class="imgbed-empty" id="imgEmpty">图床暂无图片</div>
+      </div>
+
+      <!-- 知乎面板 -->
+      <div class="side-page" data-page="zhihu">
+        <div class="field">
+          <label>发布到知乎</label>
+          <button class="btn btn-zhihu block" id="btnZhihuSide">复制并打开知乎编辑器</button>
+          <button class="btn block" id="btnZhihuDraftSide" style="margin-top:6px">直接推送到知乎草稿箱</button>
+          <div class="btn-row">
+            <button class="btn" id="btnZhihuCopySide">仅复制正文</button>
+            <button class="btn" id="btnZhihuTitleSide">复制标题</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>公式处理</label>
+          <select id="zhihuMathMode">
+            <option value="equation">知乎原生公式 eeimg（推荐）</option>
+            <option value="png">栅格化 PNG 后传图床</option>
+            <option value="latex">纯 LaTeX 文本</option>
+          </select>
+          <p class="tip">参考 <code>zhihu_obsidian</code> 方案：行内公式输出 <code>&lt;img eeimg="1" src="//www.zhihu.com/equation?tex=…"&gt;</code>，
+            块级公式输出 <code>&lt;p&gt;&lt;img eeimg="2" …&gt;&lt;/p&gt;</code>，知乎识别为原生可编辑矢量公式。</p>
+        </div>
+
+        <div class="field">
+          <label>知乎图床与草稿凭据 <span class="val" id="zhihuBedState">未配置</span></label>
+          <p class="tip">配置入口在顶部「配置知乎账号」按钮。参考 <code>zhihu_obsidian</code> 的 OSS 管线：通过 <code>api.zhihu.com/images</code> 换取上传凭证直传阿里云 OSS
+            （GIF 走分片上传），拿到永久 <code>picx.zhimg.com/v2-{md5}.{ext}</code> 地址，也可一键推送草稿箱。</p>
+        </div>
+
+        <div class="field">
+          <label>知乎排版</label>
+          <label class="switch"><input type="checkbox" id="optZhihuMathTable" checked /><span>含公式表格转 LaTeX array 公式块</span></label>
+          <label class="switch"><input type="checkbox" id="optZhihuTitle" checked /><span>首个一级标题作为文章标题</span></label>
+          <label class="switch"><input type="checkbox" id="optZhihuStyle" /><span>保留主题样式（内联）</span></label>
+          <label class="switch"><input type="checkbox" id="optZhihuTable" /><span>宽表格栅格化转图片</span></label>
+        </div>
+
+        <div class="help-block">
+          <h4>zhihu_obsidian 管线特性</h4>
+          <ul>
+            <li><strong>原生公式</strong>：采用 <code>eeimg="1|2"</code> + 协议相对地址 <code>//www.zhihu.com/equation?tex=…</code>，粘贴或推草稿后在知乎内可直接双击编辑公式。</li>
+            <li><strong>公式表格转 array</strong>：知乎原生表格不支持单元格内嵌公式。含公式的表格会自动转为 <code>\begin{array}</code> 行间公式并经知乎接口校验（大表按 30 行 / 7500 字符分块并重复表头）。</li>
+            <li><strong>OSS 永久图床</strong>：图片按 MD5 去重直传 <code>zhihu-pics-upload.zhimg.com</code>，生成带 <code>data-caption</code> / <code>data-rawwidth</code> / <code>data-original-src</code> 的永久图片节点。</li>
+            <li><strong>原生语义块</strong>：代码块转 <code>&lt;pre lang="…"&gt;</code>，脚注转 <code>&lt;sup data-draft-type="reference"&gt;</code>，卡片链接转 <code>&lt;a data-draft-type="link-card"&gt;</code>，段内换行拆分为独立 <code>&lt;p&gt;</code>。</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- 帮助面板 -->
+      <div class="side-page" data-page="help">
+        <div class="help-block">
+          <h4>公式语法</h4>
+          <ul>
+            <li><code>$E=mc^2$</code> 行内公式</li>
+            <li><code>$$\int_0^1 x^2 dx$$</code> 块级公式</li>
+            <li><code>$$\begin{aligned} a&amp;=b\\ c&amp;=d \end{aligned}$$</code> 多行对齐</li>
+            <li><code>\frac{}{}</code> <code>\sqrt{}</code> <code>\sum_{}^{}</code> <code>\alpha</code></li>
+          </ul>
+        </div>
+        <div class="help-block">
+          <h4>快捷键</h4>
+          <ul>
+            <li><kbd>Ctrl</kbd>+<kbd>B</kbd> 加粗 · <kbd>Ctrl</kbd>+<kbd>I</kbd> 斜体</li>
+            <li><kbd>Ctrl</kbd>+<kbd>K</kbd> 插入链接</li>
+            <li><kbd>Ctrl</kbd>+<kbd>S</kbd> 立即保存</li>
+            <li><kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴图片自动上传</li>
+          </ul>
+        </div>
+        <div class="help-block">
+          <h4>图片与图注</h4>
+          <ul>
+            <li><code>![图注文字](images/a.png)</code> 图注显示在图片下方</li>
+            <li><code>![alt](images/a.png "标题")</code> 标题优先作为图注</li>
+            <li>相对路径复制时会自动补全为完整地址</li>
+            <li>拖拽 / 粘贴图片自动上传到本地图床</li>
+          </ul>
+        </div>
+        <div class="help-block">
+          <h4>表格</h4>
+          <ul>
+            <li>列数少的表格保留原生表格，可随正文自适应</li>
+            <li>宽表格建议开启「宽表格复制时转图片」，避免手机上挤成竖排</li>
+            <li>长单元格里的长链接会自动断行，不会撑宽整列</li>
+          </ul>
+        </div>
+        <div class="help-block">
+          <h4>发布流程</h4>
+          <ol>
+            <li>左侧编写 Markdown，右侧实时预览</li>
+            <li>点击「复制到公众号」，样式与公式会自动处理</li>
+            <li>在公众号后台编辑器按 <kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴</li>
+            <li>发知乎点「发布到知乎」：会自动复制正文并打开写作页，标题栏与正文区各粘一次即可</li>
+          </ol>
+          <p class="tip">图片说明：公众号是让微信服务器去抓取图片的，访问不到本机的 127.0.0.1。
+            未配置公众号时粘贴会出现「系统繁忙」，请先在「公众号配置」填入 AppID / AppSecret 并测试连接。</p>
+        </div>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<!-- 公众号配置弹窗 -->
+<div class="modal-mask" id="wechatModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>公众号配置（图片直链）</h3>
+      <button class="modal-close" id="btnCloseModal">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-desc">
+        配置后图片会先上传到微信图床，正文里使用 <code>mmbiz.qpic.cn</code> 直链，才能正常显示，
+        需要配置公众号AppID和AppSecret，并在公众平台「设置与开发 → 基本配置 → IP 白名单」中加入本机的公网出口 IP。
+      </p>
+      <div class="field">
+        <label>AppID</label>
+        <input type="text" id="wxAppId" placeholder="wx1234567890abcdef" />
+      </div>
+      <div class="field">
+        <label>AppSecret</label>
+        <input type="password" id="wxAppSecret" placeholder="AppSecret" />
+      </div>
+      <p class="modal-warn">凭据仅保存在本机 <code>config.json</code>，不会上传到任何第三方。</p>
+      <p class="modal-warn">
+        注意：微信的图片上传接口有<strong>每日调用配额</strong>（超限返回 <code>45009</code>）。
+        一篇长文里的公式可能有几十上百个，配额用尽后当天无法再复制。
+        本工具会按图片内容做本地缓存，同一张图只上传一次；若仍提示配额耗尽，请改用
+        「关闭图片直链 + 导出 HTML」，或等次日 00:00 配额重置。
+      </p>
+      <div class="wx-test-result" id="wxTestResult"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btnTestCfg">测试连接</button>
+      <button class="btn" id="btnQueryIp">测试本机 IP</button>
+      <span class="modal-spacer"></span>
+      <button class="btn" id="btnCancelCfg">取消</button>
+      <button class="btn btn-primary" id="btnSaveCfg">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 知乎登录凭据弹窗（图片直传知乎图床） -->
+<div class="modal-mask" id="zhihuModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>知乎登录凭据</h3>
+      <button class="modal-close" id="btnCloseZhihuModal">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-desc">
+        知乎正文里的图片只认自家图床，直接推送草稿箱也需要登录态。
+        推荐点击下方<strong>「知乎登录并自动获取」</strong>，在弹出的知乎登录窗口中扫码或密码登录，
+        登录成功后会自动提取并保存凭据；也可以按下方步骤手动粘贴 Cookie：
+      </p>
+      <ol class="modal-steps">
+        <li>打开 <code>zhuanlan.zhihu.com/write</code>，确认右上角已登录</li>
+        <li>按 <code>F12</code> → 切到 <strong>网络</strong> → 刷新页面 → 点任意一条
+          <code>zhuanlan.zhihu.com</code> 的请求</li>
+        <li>右侧「请求标头」里找到 <code>Cookie:</code> 那一行，<strong>整行复制</strong></li>
+      </ol>
+      <p class="modal-desc">
+        不想整行复制也行，<strong>至少要有这两个字段</strong>：<code>z_c0</code>（登录令牌）
+        和 <code>_xsrf</code>（要写进请求头，缺了必被拒），建议再带上 <code>d_c0</code>。
+        用英文分号连接：
+      </p>
+      <p class="modal-sample"><code>z_c0=2|1:0|10:…; _xsrf=…; d_c0=…</code></p>
+      <div class="field">
+        <label>Cookie</label>
+        <textarea id="zhihuCookie" rows="4" spellcheck="false"
+                  placeholder="z_c0=...; _xsrf=...; d_c0=..."></textarea>
+      </div>
+      <p class="modal-warn">
+        凭据等同于登录态，只保存在本机 <code>config.json</code>，不会上传到任何第三方。
+        过期后（上传报 401/403）重新复制一次即可。
+      </p>
+      <div class="wx-test-result" id="zhihuTestResult"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="btnZhihuAutoLogin">知乎登录并自动获取</button>
+      <span class="modal-spacer"></span>
+      <button class="btn" id="btnCancelZhihuCfg">取消</button>
+      <button class="btn btn-primary" id="btnSaveZhihuCfg">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 知乎发布引导：复制完成后常驻右下角，切回本页仍可见 -->
+<div class="zhihu-guide" id="zhihuGuide">
+  <div class="zg-head">
+    <span class="zg-dot"></span>
+    <span class="zg-title">知乎发布引导</span>
+    <button class="zg-close" id="btnZhihuGuideClose" title="关闭">×</button>
+  </div>
+  <div class="zg-body">
+    <div class="zg-article" id="zhihuGuideTitle">未命名文章</div>
+    <div class="zg-warn" id="zhihuGuideWarn"></div>
+    <ol class="zg-steps">
+      <li>在知乎<strong>标题栏</strong>按 <kbd>Ctrl</kbd>+<kbd>V</kbd>（剪贴板的纯文本通道就是标题）</li>
+      <li>在知乎<strong>正文区</strong>按 <kbd>Ctrl</kbd>+<kbd>V</kbd>（富文本通道是排好版的正文）</li>
+      <li>确认公式与图片后点「发布」</li>
+    </ol>
+    <p class="zg-tip">若正文区粘贴出来只有标题，点下面的「重新复制正文」再粘一次。</p>
+  </div>
+  <div class="zg-foot">
+    <button class="btn" id="btnZhihuGuideTitle">复制标题</button>
+    <button class="btn" id="btnZhihuGuideRecopy">重新复制正文</button>
+    <a class="btn btn-zhihu" id="zhihuGuideOpen" href="https://zhuanlan.zhihu.com/write"
+       target="_blank" rel="noopener">打开知乎编辑器</a>
+  </div>
+</div>
+
+<div class="drop-overlay" id="dropOverlay"><div>松开鼠标上传图片</div></div>
+<div class="toast" id="toast"></div>
+
+<!-- 公式编辑器：点选符号 + 分类 + 实时预览，适合 LaTeX 初学者 -->
+<div class="modal-mask" id="mathModal">
+  <div class="modal modal-wide">
+    <div class="modal-head">
+      <h3>公式编辑器</h3>
+      <button class="modal-close" id="btnCloseMathModal">×</button>
+    </div>
+    <div class="math-editor">
+      <aside class="math-cats">
+        <button class="math-cat active" data-cat="basic">基础</button>
+        <button class="math-cat" data-cat="greek">希腊字母</button>
+        <button class="math-cat" data-cat="ops">运算符</button>
+        <button class="math-cat" data-cat="frac">分数 / 根号</button>
+        <button class="math-cat" data-cat="subsup">上下标</button>
+        <button class="math-cat" data-cat="func">函数 / 极限</button>
+        <button class="math-cat" data-cat="sumint">求和 / 积分</button>
+        <button class="math-cat" data-cat="struct">矩阵 / 方程组</button>
+        <button class="math-cat" data-cat="arrow">箭头 / 集合</button>
+      </aside>
+      <div class="math-main">
+        <div class="math-palette" id="mathPalette"></div>
+        <div class="math-field">
+          <label>LaTeX 代码</label>
+          <textarea id="mathInput" spellcheck="false" placeholder="点上面的符号，或用键盘直接输入 LaTeX，例如 \frac{a}{b}"></textarea>
+          <p class="math-hint" id="mathHint">点选符号会插入到光标处；选中文字后再点分数/根号可以把它包起来。</p>
+        </div>
+        <div class="math-preview-wrap">
+          <label>预览</label>
+          <div class="math-preview" id="mathPreview"></div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <label class="math-display"><input type="checkbox" id="mathBlockMode" /> 块级公式（独占一行）</label>
+      <span class="modal-spacer"></span>
+      <button class="btn" id="btnCancelMath">取消</button>
+      <button class="btn btn-primary" id="btnInsertMath">插入</button>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/markdown-it.min.js"></script>
+<script src="vendor/hljs/highlight.min.js"></script>
+<script src="table-shot.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
